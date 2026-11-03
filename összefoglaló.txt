@@ -1,0 +1,810 @@
+# Python hálózati programozás – ZH-segédlet
+
+## 1. Socket alapok
+
+A socket segítségével két program kommunikálhat egymással hálózaton keresztül.
+
+Socket létrehozása:
+
+```python
+import socket
+
+# TCP socket
+sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+
+# UDP socket
+sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+```
+
+| Kifejezés | Jelentése |
+|---|---|
+| `AF_INET` | IPv4-címzés |
+| `SOCK_STREAM` | TCP |
+| `SOCK_DGRAM` | UDP |
+| `localhost` | Saját gép |
+| `""` | Bármelyik helyi hálózati interfész |
+
+Gyakori címmegadás:
+
+```python
+server_addr = ("", 10000)
+client_addr = ("localhost", 10000)
+```
+
+- Szerveroldalon általában `("", port)` szerepel a `bind()`-nál.
+- Kliensoldalon a szerver címét kell megadni, például `("localhost", port)`.
+
+### Fontos socketfüggvények
+
+| Függvény | Mire való? |
+|---|---|
+| `socket()` | Socket létrehozása |
+| `bind(addr)` | Cím és port hozzárendelése |
+| `listen(n)` | TCP-szerver figyelő állapotba állítása |
+| `accept()` | TCP-kliens fogadása |
+| `connect(addr)` | TCP-kapcsolat létrehozása |
+| `send(data)` | Adatok küldése TCP-n |
+| `sendall(data)` | A teljes adat elküldése TCP-n |
+| `recv(n)` | Legfeljebb n bájt fogadása TCP-n |
+| `sendto(data, addr)` | Adatok küldése UDP-n |
+| `recvfrom(n)` | Adatok fogadása UDP-n, a küldő címével együtt |
+| `close()` | Socket lezárása |
+| `settimeout(t)` | Időkorlát beállítása |
+| `setsockopt()` | Socketbeállítás módosítása |
+
+---
+
+## 2. TCP – kliens és szerver
+
+A TCP kapcsolatot épít fel a két fél között. A szervernek figyelnie kell a bejövő kapcsolatokra, a kliens pedig csatlakozik hozzá.
+
+### TCP-szerver alapfelépítése
+
+```python
+import socket
+import sys
+
+server_addr = ("", int(sys.argv[1]))
+
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+    sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+    sock.bind(server_addr)
+    sock.listen(5)
+
+    client, client_addr = sock.accept()
+
+    with client:
+        data = client.recv(1024)
+        print(data.decode())
+
+        client.sendall("Hello client".encode())
+```
+
+A műveletek sorrendje:
+
+1. `socket()` – socket létrehozása.
+2. `setsockopt()` – opcionális beállítás.
+3. `bind()` – cím és port hozzárendelése.
+4. `listen()` – kapcsolatok fogadására várakozás.
+5. `accept()` – kliens fogadása.
+6. `recv()` – adatok fogadása.
+7. `sendall()` – válasz küldése.
+
+**Fontos:** az `accept()` két értéket ad vissza:
+
+```python
+client, client_addr = sock.accept()
+```
+
+- `client`: az adott klienssel kommunikáló új socket.
+- `client_addr`: a kliens címe.
+
+A további kommunikáció a `client` socketen történik, nem az eredeti szerver socketen.
+
+### TCP-kliens alapfelépítése
+
+```python
+import socket
+
+server_addr = ("localhost", 10000)
+
+with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as sock:
+    sock.connect(server_addr)
+
+    sock.sendall(b"Hello server")
+
+    data = sock.recv(1024)
+    print(data.decode())
+```
+
+A kliensnél a `connect()` hozza létre a kapcsolatot.
+
+### TCP-nél fontos: nem biztos, hogy egy recv() teljes üzenetet ad!
+
+A TCP adatfolyam-alapú protokoll. Ha a szerver 20 bájtot küld, a `recv(20)` nem garantálja, hogy mind a 20 bájtot egyszerre megkapjuk.
+
+Ezért használhatunk segédfüggvényt:
+
+```python
+def recv_exact(sock, size):
+    data = b""
+
+    while len(data) < size:
+        chunk = sock.recv(size - len(data))
+
+        if not chunk:
+            return b""
+
+        data += chunk
+
+    return data
+```
+
+Használata:
+
+```python
+msg = recv_exact(client, 8)
+```
+
+Ez addig fogad adatot, amíg össze nem gyűlik a kívánt bájtmennyiség, vagy a kapcsolat meg nem szakad.
+
+---
+
+## 3. UDP – kliens és szerver
+
+Az UDP nem épít fel kapcsolatot a két fél között. A küldéshez mindig meg kell adni a célcímet.
+
+### UDP-szerver alapfelépítése
+
+```python
+import socket
+import sys
+
+server_addr = ("", int(sys.argv[1]))
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.bind(server_addr)
+
+    while True:
+        data, client_addr = sock.recvfrom(1024)
+
+        print(data.decode())
+
+        sock.sendto(b"Hello client", client_addr)
+```
+
+Fontos:
+
+```python
+data, client_addr = sock.recvfrom(1024)
+```
+
+A `recvfrom()` két értéket ad vissza:
+- `data`: a kapott üzenet bájtjai.
+- `client_addr`: a küldő címe.
+
+A választ a küldő címére küldjük vissza:
+
+```python
+sock.sendto(reply, client_addr)
+```
+
+### UDP-kliens alapfelépítése
+
+```python
+import socket
+
+server_addr = ("localhost", 10000)
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.sendto(b"Hello server", server_addr)
+
+    data, addr = sock.recvfrom(1024)
+
+    print(data.decode())
+```
+
+UDP-nél nincs `listen()`, `accept()` vagy `connect()` a szokásos szerver-kliens felépítésben.
+
+### TCP és UDP összehasonlítása
+
+| Művelet | TCP | UDP |
+|---|---|---|
+| Socket típusa | `SOCK_STREAM` | `SOCK_DGRAM` |
+| Szerver címkötése | `bind()` | `bind()` |
+| Kapcsolatfigyelés | `listen()` | Nincs |
+| Kliens fogadása | `accept()` | Nincs |
+| Küldés | `sendall()` | `sendto()` |
+| Fogadás | `recv()` | `recvfrom()` |
+| Kapcsolódás | `connect()` | Nem szükséges |
+
+---
+
+## 4. struct – adatok csomagolása és kicsomagolása
+
+A `struct` segítségével különböző típusú adatokat alakíthatunk bájtokká, amelyeket elküldhetünk a hálózaton.
+
+```python
+import struct
+
+packer = struct.Struct("4s i")
+```
+
+A formátumjelölők:
+
+| Jelölő | Jelentése | Példa |
+|---|---|---|
+| `i` | 4 bájtos előjeles egész szám | `25` |
+| `s` | Adott hosszúságú bájtsorozat | `b"ABCD"` |
+| `c` | 1 bájtos karakter | `b"A"` |
+| `f` | 4 bájtos lebegőpontos szám | `3.14` |
+| `d` | 8 bájtos lebegőpontos szám | `3.14` |
+
+### pack() – adatok bájtokká alakítása
+
+```python
+packer = struct.Struct("4s i")
+
+msg = packer.pack(b"INCR", 5)
+```
+
+Ez egy 8 bájtos üzenetet készít:
+- 4 bájt: `INCR`
+- 4 bájt: `5`
+
+Küldés:
+
+```python
+sock.sendall(msg)
+```
+
+### unpack() – bájtok visszaalakítása
+
+```python
+data = sock.recv(packer.size)
+
+command, number = packer.unpack(data)
+```
+
+A `command` értéke `b"INCR"`, a `number` értéke `5`.
+
+### A size használata
+
+```python
+packer = struct.Struct("5s i")
+
+print(packer.size)  # 9
+```
+
+A `packer.size` megadja, hány bájtos az adott struktúra.
+
+### Bájtok feltöltése
+
+Ha a formátum `4s`, akkor a rövidebb adatot a `pack()` nullákkal egészíti ki.
+
+```python
+packer = struct.Struct("4s i")
+
+msg = packer.pack(b"IN", 10)
+```
+
+Az `IN` így 4 bájtos mezőként jelenik meg:
+
+```python
+b"IN\x00\x00"
+```
+
+Ezért kicsomagolás után az összehasonlításnál erre figyelni kell:
+
+```python
+if command == b"IN\x00\x00":
+    ...
+```
+
+A `5s` mezőbe csomagolt `PUSH` pedig `b"PUSH\x00"` lesz.
+
+### A formátum elején álló karakterek
+
+A `struct` alapértelmezésben a gép natív bájtsorrendjét és igazítását használja (`@`).
+
+| Jelölés | Jelentése |
+|---|---|
+| `@` | Natív bájtsorrend és igazítás |
+| `=` | Natív bájtsorrend, szabványos méretek |
+| `<` | Little endian |
+| `>` | Big endian |
+| `!` | Network byte order, big endian |
+
+Például:
+
+```python
+packer = struct.Struct("!i")
+```
+
+A ZH-feladatoknál mindig az előírt formátumot használd.
+
+---
+
+## 5. select – több kliens kezelése
+
+A `select` segítségével egy szerver egyszerre több socketet tud figyelni anélkül, hogy minden klienshez külön szálat kellene indítania.
+
+```python
+import select
+
+readables, _, _ = select.select(inputs, [], [], 1.0)
+```
+
+Paraméterek:
+- `inputs`: azok a socketek, amelyeken adat érkezhet.
+- Második lista: írható socketek figyelése.
+- Harmadik lista: kivételes állapotok figyelése.
+- `1.0`: legfeljebb 1 másodpercig várakozik.
+
+A visszatérési érték három lista:
+- olvasható socketek,
+- írható socketek,
+- kivételes állapotú socketek.
+
+### TCP-szerver select használatával
+
+```python
+import socket
+import select
+
+inputs = [sock]
+
+while True:
+    readables, _, _ = select.select(inputs, [], [], 1.0)
+
+    for s in readables:
+
+        # Új kliens csatlakozott
+        if s is sock:
+            client, addr = sock.accept()
+            inputs.append(client)
+
+        # Egy már csatlakozott kliens küldött adatot
+        else:
+            data = s.recv(1024)
+
+            if not data:
+                s.close()
+                inputs.remove(s)
+            else:
+                print(data)
+```
+
+### Fontos logika
+
+```python
+inputs = [sock]
+```
+
+A lista kezdetben csak a szerver socketet tartalmazza.
+
+Új kliensnél:
+
+```python
+inputs.append(client)
+```
+
+Kliens bontásakor:
+
+```python
+s.close()
+inputs.remove(s)
+```
+
+A `select` ezután már nem figyeli a lezárt socketet.
+
+**Megjegyzés:** a `select` önmagában nem oldja meg a TCP-üzenetek feldarabolódását. A részleges üzeneteket külön pufferben kell összegyűjteni. A blokkoló `recv_exact()` használata `select` mellett megakaszthatja a többi kliens kezelését, ha egy kliens csak részleges üzenetet küld.
+
+---
+
+## 6. Pufferelés TCP-nél
+
+TCP esetén egy üzenet több részletben is megérkezhet. Ha ismerjük az üzenet hosszát, pufferben tárolhatjuk a beérkezett bájtokat.
+
+```python
+buffers = {}
+```
+
+Új kliens csatlakozásakor:
+
+```python
+buffers[client] = b""
+```
+
+Adatok fogadásakor:
+
+```python
+chunk = s.recv(1024)
+buffers[s] += chunk
+```
+
+Teljes üzenetek feldolgozása:
+
+```python
+while len(buffers[s]) >= packer.size:
+
+    msg = buffers[s][:packer.size]
+
+    buffers[s] = buffers[s][packer.size:]
+
+    a, b = packer.unpack(msg)
+```
+
+A lépések:
+1. Hozzáfűzzük az új adatokat a pufferhez.
+2. Megnézzük, van-e legalább egy teljes üzenet.
+3. Kivesszük az első teljes üzenetet.
+4. Feldolgozzuk.
+5. A feldolgozott részt eltávolítjuk a pufferből.
+6. Ha több teljes üzenet is van, a `while` újra lefut.
+
+Kliens bontásakor:
+
+```python
+buffers.pop(s)
+```
+
+---
+
+## 7. Fájlkezelés
+
+### Fájl megnyitása
+
+```python
+f = open("adatok.txt", "r")
+```
+
+Gyakori megnyitási módok:
+
+| Mód | Jelentése |
+|---|---|
+| `"r"` | Olvasás |
+| `"w"` | Írás, meglévő tartalom törlésével |
+| `"a"` | Hozzáfűzés |
+| `"rb"` | Bináris olvasás |
+| `"wb"` | Bináris írás |
+
+A `with` használata ajánlott, mert automatikusan lezárja a fájlt:
+
+```python
+with open("adatok.txt", "r") as f:
+    data = f.read()
+```
+
+### Olvasási függvények
+
+```python
+f.read()       # Teljes fájl beolvasása
+f.readline()   # Egy sor beolvasása
+f.readlines()  # Az összes sor listaként
+```
+
+Sorok feldolgozása:
+
+```python
+with open("adatok.txt", "r") as f:
+    for line in f:
+        print(line.strip())
+```
+
+A `strip()` eltávolítja a sor elején és végén található felesleges whitespace karaktereket, például a sortörést.
+
+### Fájlba írás
+
+```python
+with open("eredmeny.txt", "w") as f:
+    f.write("Hello\n")
+```
+
+Több sor írása:
+
+```python
+with open("eredmeny.txt", "w") as f:
+    f.writelines(["Első sor\n", "Második sor\n"])
+```
+
+### Bináris fájlok
+
+```python
+with open("adat.bin", "rb") as f:
+    data = f.read()
+```
+
+Bináris módban bájtokat olvasunk, nem szöveget.
+
+---
+
+## 8. JSON-fájlok kezelése
+
+A JSON strukturált adatok tárolására alkalmas formátum.
+
+```python
+import json
+```
+
+### JSON beolvasása
+
+```python
+with open("users.json", "r") as f:
+    users = json.load(f)
+```
+
+A `json.load()` egy fájlból olvassa be a JSON-adatokat Python-adatszerkezetként.
+
+### JSON kiírása
+
+```python
+with open("users.json", "w") as f:
+    json.dump(users, f)
+```
+
+Szebb, olvashatóbb formázás:
+
+```python
+json.dump(users, f, indent=4)
+```
+
+### JSON és Python típusok
+
+| JSON | Python |
+|---|---|
+| object | `dict` |
+| array | `list` |
+| string | `str` |
+| number | `int` / `float` |
+| true / false | `True` / `False` |
+| null | `None` |
+
+Példa JSON-tartalom:
+
+```json
+{
+    "users": [
+        {"id": 1, "name": "Anna"},
+        {"id": 2, "name": "Béla"}
+    ]
+}
+```
+
+Pythonban:
+
+```python
+print(users["users"][0]["name"])
+```
+
+Eredmény: `Anna`.
+
+---
+
+## 9. Parancssori argumentumok – sys.argv
+
+A `sys.argv` segítségével a program indításakor átadott argumentumokat érhetjük el.
+
+```python
+import sys
+
+print(sys.argv)
+```
+
+Ha így indítjuk a programot:
+
+```bash
+python server.py 10000
+```
+
+Akkor:
+
+```python
+sys.argv[0]  # server.py
+sys.argv[1]  # 10000
+```
+
+Portszám használata:
+
+```python
+port = int(sys.argv[1])
+server_addr = ("", port)
+```
+
+Fontos: a `sys.argv` elemei szövegek, ezért szám esetén szükség lehet az `int()` konverzióra.
+
+---
+
+## 10. Hibakezelés – try / except
+
+A hibakezelés lehetővé teszi, hogy a program ne álljon le váratlanul egy hiba miatt.
+
+```python
+try:
+    # Veszélyes művelet
+    data = sock.recv(1024)
+
+except TimeoutError:
+    print("Időtúllépés történt")
+```
+
+Többféle hiba kezelése:
+
+```python
+try:
+    data = sock.recv(1024)
+
+except (TimeoutError, ConnectionResetError):
+    print("A kapcsolat megszakadt vagy lejárt az idő")
+```
+
+### Timeout beállítása
+
+```python
+sock.settimeout(1.0)
+```
+
+Ez azt jelenti, hogy a blokkoló socketművelet legfeljebb 1 másodpercig várakozik.
+
+Például:
+
+```python
+sock.settimeout(1.0)
+
+try:
+    data, addr = sock.recvfrom(1024)
+
+except TimeoutError:
+    print("Nem érkezett válasz")
+```
+
+### KeyboardInterrupt
+
+A `Ctrl + C` billentyűkombináció által kiváltott megszakítás kezelése:
+
+```python
+try:
+    while True:
+        ...
+except KeyboardInterrupt:
+    print("Server stopped")
+```
+
+---
+
+## 11. Egyéb hasznos függvények és modulok
+
+### socket modul
+
+```python
+socket.gethostname()
+```
+A saját gép nevét adja vissza.
+
+```python
+socket.gethostbyname("localhost")
+```
+Egy hosztnévhez tartozó IPv4-címet ad vissza.
+
+### Véletlenszám – random
+
+```python
+import random
+
+random.randint(1, 10)
+```
+
+Véletlen egész szám 1 és 10 között, a határokat is beleértve.
+
+### Időkezelés – time
+
+```python
+import time
+
+time.sleep(1)
+```
+
+A program várakozik 1 másodpercet.
+
+### Bájtsorrend – socket
+
+```python
+socket.htons(x)  # 16 bites host -> network
+socket.ntohs(x)  # 16 bites network -> host
+socket.htonl(x)  # 32 bites host -> network
+socket.ntohl(x)  # 32 bites network -> host
+```
+
+Ezek az egész számok bájtsorrendjének átalakítására szolgálnak.
+
+---
+
+## 12. TCP–UDP proxy alapötlete
+
+Proxy esetén a szerver nem maga dolgozza fel a kérést, hanem továbbítja egy másik szervernek.
+
+Példa: TCP-kliens → TCP-proxy → UDP-szerver → TCP-proxy → TCP-kliens.
+
+A proxy két socketet használ:
+
+```python
+# TCP socket – kliensek fogadására
+tcp_sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+
+# UDP socket – az UDP-szerver elérésére
+udp_sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+```
+
+A lényegi műveletek:
+
+```python
+# TCP-kliens üzenetének fogadása
+msg = recv_exact(client, packer.size)
+
+# Üzenet átalakítása UDP-formátumra
+udp_msg = udp_packer.pack(command, value)
+
+# UDP-kérés küldése
+udp_sock.sendto(udp_msg, udp_server_addr)
+
+# UDP-válasz fogadása
+data, addr = udp_sock.recvfrom(reply_packer.size)
+
+# Válasz továbbítása TCP-n
+client.sendall(data)
+```
+
+A proxy feladata:
+1. Fogadja a TCP-kliens kérését.
+2. Szükség esetén átalakítja a parancsot.
+3. Továbbítja UDP-n a másik szervernek.
+4. Megvárja a választ.
+5. Visszaküldi TCP-n a kliensnek.
+
+---
+
+## 13. Gyakori ZH-s hibák – gyors ellenőrzőlista
+
+- [ ] TCP-szervernél szerepel a `bind()`, `listen()` és `accept()`.
+- [ ] TCP-kliensnél szerepel a `connect()`.
+- [ ] UDP-szervernél szerepel a `bind()`.
+- [ ] UDP-küldésnél a `sendto()` függvényt használom.
+- [ ] UDP-fogadásnál a `recvfrom()` függvényt használom.
+- [ ] TCP-nél figyelek arra, hogy a `recv()` nem feltétlenül ad vissza teljes üzenetet.
+- [ ] A `struct` formátum méretét ellenőrzöm a `packer.size` segítségével.
+- [ ] Figyelek a `s` mezők hosszára és a nullás feltöltésre.
+- [ ] A `recvfrom()` két értéket ad vissza.
+- [ ] A `sendto()` esetén megadom a célcímet.
+- [ ] A `sendall()` esetén csak az elküldendő adatot kell megadni.
+- [ ] A `sys.argv` értékét szükség esetén számmá alakítom.
+- [ ] A socketeket és fájlokat lehetőleg `with` blokkal kezelem.
+- [ ] `select` használatakor a csatlakozott klienseket hozzáadom az `inputs` listához.
+- [ ] Kliens bontásakor eltávolítom a socketet a listából.
+- [ ] A hálózati kommunikáció során bájtokat küldök, nem közvetlenül Python-szövegeket.
+
+## 14. Gyors függvénykereső
+
+| Ha ezt szeretném… | Ezt használom |
+|---|---|
+| TCP-kapcsolatot létrehozni | `connect()` |
+| TCP-klienst fogadni | `accept()` |
+| TCP-adatot küldeni | `sendall()` |
+| TCP-adatot fogadni | `recv()` |
+| UDP-adatot küldeni | `sendto()` |
+| UDP-adatot fogadni | `recvfrom()` |
+| Socketet figyelni | `select.select()` |
+| Adatot bájtokká alakítani | `packer.pack()` |
+| Bájtokat visszaalakítani | `packer.unpack()` |
+| Üzenet méretét megkapni | `packer.size` |
+| Fájlt olvasni | `open()` + `read()` |
+| JSON-t beolvasni | `json.load()` |
+| JSON-t kiírni | `json.dump()` |
+| Argumentumot beolvasni | `sys.argv` |
+| Várakozni | `time.sleep()` |
+| Véletlenszámot generálni | `random.randint()` |
+| Időtúllépést beállítani | `settimeout()` |
+| Socketet lezárni | `close()` |
+
+---
+
+**Tanulási tipp:** ezt a segédletet érdemes az órai anyag és a mintazh mellé tenni. Különösen a TCP/UDP alapsablonokat, a `struct` használatát és a `select`-es szerver felépítését gyakorold be, mert ezekből több korábbi feladatodban is építkeztünk.
