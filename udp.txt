@@ -1,0 +1,219 @@
+1zh/1
+
+import socket
+import struct
+import sys
+
+f_packer = struct.Struct("6s 15s")
+f_reply_packer = struct.Struct("10s")
+s_packer = struct.Struct("6s 12s")
+s_reply_packer = struct.Struct("10s")
+
+server_addr = (sys.argv[1], int(sys.argv[2]))
+
+data = {
+    'FOOD-721': 'Food',
+    'BABY-405': 'Baby',
+    'HEAL-983': 'Health',
+    'MED-276': 'Medical',
+    'FIT-551': 'Fitness'
+}
+
+# UDP socket létrehozása
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+
+    # 1. üzenet elküldése
+    client.sendto(
+        f_packer.pack(b"O9LD6Z", b"OFOTV476P5R2HXE"),
+        server_addr
+    )
+
+    # 1. válasz fogadása
+    first_result, server_addr = client.recvfrom(f_reply_packer.size)
+
+    res = first_result.decode().strip("\x00")
+    category = data[res]
+
+    # 2. üzenet elküldése
+    client.sendto(
+        s_packer.pack(b"O9LD6Z", category.encode()),
+        server_addr
+    )
+
+    # 2. válasz fogadása
+    second_result, server_addr = client.recvfrom(s_reply_packer.size)
+
+    print(second_result)
+
+
+
+1zh/2
+
+import socket
+import struct
+import sys
+
+packer = struct.Struct("4s 12s i")
+
+server_addr = ("localhost", int(sys.argv[1]))
+hours = {}
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.bind(server_addr)
+
+    print("UDP szerver fut:", server_addr)
+
+    while True:
+        # Üzenet fogadása és a kliens címének eltárolása
+        msg, client_addr = sock.recvfrom(packer.size)
+
+        command, project, work = packer.unpack(msg)
+
+        command = command.decode()
+        project = project.decode().strip("\x00").strip()
+
+        if command == "OPEN":
+            hours[project] = 0
+            response = f"Project {project} opened"
+
+        elif command == "WORK":
+            hours[project] += work
+            response = f"{project} received {work} hours"
+
+        elif command == "CORR":
+            hours[project] -= work
+            response = f"{project} corrected by {work} hours"
+
+        elif command == "BEST":
+            best = max(hours, key=hours.get)
+            response = f"Leading project: {best}"
+
+        # Válasz visszaküldése annak a kliensnek,
+        # akitől az üzenet érkezett
+        sock.sendto(response.encode(), client_addr)
+
+
+
+2zh/1
+
+import socket
+import struct
+import sys
+
+f_packer = struct.Struct("6s 8s 7s")
+f_reply_packer = struct.Struct("i 10s")
+s_packer = struct.Struct("6s 8s 7s")
+s_reply_packer = struct.Struct("12s")
+
+server_addr = (sys.argv[1], int(sys.argv[2]))
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as client:
+
+    # 1. kérés elküldése a szervernek
+    client.sendto(
+        f_packer.pack(b"O9LD6Z", b"LH2048", b"request"),
+        server_addr
+    )
+
+    # Válasz fogadása: férőhelyek száma és kategória
+    response, server_addr = client.recvfrom(f_reply_packer.size)
+
+    num, cl = f_reply_packer.unpack(response)
+
+    # A kategóriát szöveggé alakítjuk
+    cl = cl.decode().strip("\x00")
+
+    # Eldöntjük, hogy foglalunk vagy elutasítjuk
+    if cl == "economy" and num >= 3:
+        val = b"reserve"
+    else:
+        val = b"reject"
+
+    # 2. kérés elküldése
+    client.sendto(
+        s_packer.pack(b"O9LD6Z", b"LH2048", val),
+        server_addr
+    )
+
+    # Foglalási azonosító fogadása
+    response, server_addr = client.recvfrom(s_reply_packer.size)
+
+    result, = s_reply_packer.unpack(response)
+
+    print(result.decode().strip("\x00"))
+
+
+2zh/2
+# TCP
+client = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
+client.connect(server_addr)
+client.sendall(data)
+response = client.recv(100)
+
+# UDP
+client = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+client.sendto(data, server_addr)
+response, server_addr = client.recvfrom(100)
+
+
+
+import socket
+import struct
+import sys
+
+packer = struct.Struct("3s 6s 8s i")
+reply_packer = struct.Struct("i")
+
+server_addr = ("localhost", int(sys.argv[1]))
+
+# Raktárak és a hozzájuk tartozó termékek
+raktarak = {}
+
+with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+    sock.bind(server_addr)
+
+    print("UDP szerver fut:", server_addr)
+
+    while True:
+        # Üzenet fogadása és a kliens címének eltárolása
+        msg, client_addr = sock.recvfrom(packer.size)
+
+        # Üzenet feldolgozása
+        command, raktar, termek, mennyiseg = packer.unpack(msg)
+
+        # Bytes -> string, null bájtok eltávolítása
+        command = command.decode()
+        raktar = raktar.decode().strip("\x00").strip()
+        termek = termek.decode().strip("\x00").strip()
+
+        if command == "ADD":
+
+            # Ha még nem létezik a raktár, létrehozzuk
+            if raktar not in raktarak:
+                raktarak[raktar] = {}
+
+            # Ha még nem létezik a termék, 0-ról indul
+            if termek not in raktarak[raktar]:
+                raktarak[raktar][termek] = 0
+
+            # Hozzáadjuk a megadott mennyiséget
+            raktarak[raktar][termek] += mennyiseg
+
+            # Válasz az aktuális darabszám
+            db = raktarak[raktar][termek]
+
+        elif command == "GET":
+
+            # Lekérdezzük az adott termék darabszámát
+            db = raktarak[raktar][termek]
+
+        elif command == "TOT":
+
+            # Összeadjuk a raktár összes termékének mennyiségét
+            db = sum(raktarak[raktar].values())
+
+        # Válasz csomagolása
+        response = reply_packer.pack(db)
+
+        # Válasz küldése az adott kliensnek
+        sock.sendto(response, client_addr)
